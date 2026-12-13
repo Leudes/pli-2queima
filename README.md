@@ -1,6 +1,6 @@
 # ILP_2burning
 
-Programa Linear Inteiro (PLI) para o **número de 2-queima** (*2-burning number*, $b_2(G)$) de grafos, implementado em Julia com [JuMP](https://jump.dev/) e [HiGHS](https://highs.dev/). O modelo recebe como solução inicial (*warm start*) o resultado de um algoritmo guloso, que também fornece um limitante superior para reduzir o horizonte de tempo.
+Programa Linear Inteiro (PLI) para o **número de 2-queima** (*2-burning number*, $b_2(G)$) de grafos, implementado em Julia com [JuMP](https://jump.dev/) e [HiGHS](https://highs.dev/). A versão usada no TCC seleciona a melhor de quatro construções para fornecer a solução inicial (*warm start*) e um limitante superior para reduzir o horizonte de tempo.
 
 ## O processo de 2-queima
 
@@ -26,7 +26,14 @@ O objetivo é minimizar `z`, sujeito às restrições R1–R11 (monotonicidade d
 
 ### Algoritmo guloso e warm start
 
-A solução inicial combina o grau relativo com a quantidade de gatilhos criados, usando exatamente a mesma regra da solução inicial oficial do GVNS. O valor obtido, $z_g$, é um limitante superior válido para $b_2(G)$ e é usado de duas formas:
+O PLI avalia as mesmas quatro construções do GVNS de fontes. Minimiza, nessa ordem, o número de rodadas, a soma dos instantes de queima e o número de fontes. Em caso de empate completo, a preferência segue a ordem abaixo. O CSV registra a regra escolhida em `greedy_method`.
+
+1. Pendentes + soma (`folhas_soma`)
+2. Grau relativo (`grau_relativo`)
+3. Máximo entre grau relativo e gatilhos (`grau_relativo_e_gatilho`)
+4. Soma de grau relativo e gatilhos (`soma_grau_relativo_e_gatilho`)
+
+O valor obtido, $z_g$, é um limitante superior válido para $b_2(G)$.
 
 - **`WARM_START`**: a solução gulosa completa (`x`, `s`, `f`, `z`) é fornecida ao HiGHS como solução inicial (MIP start).
 - **`SHRINK_HORIZON`**: o horizonte passa a ser $T = z_g$ em vez de $T = n$, o que reduz bastante o número de variáveis e restrições.
@@ -56,11 +63,12 @@ Exemplo (é o que o script `run.sh` executa):
 ./run.sh
 ```
 
-Para executar diretamente a base final deste TCC, que fica no repositório
-vizinho `BRKGA`:
+Para executar a base final do TCC, informe o caminho da pasta de grafos e
+a pasta de saída. O padrão para a entrada é a base local na pasta vizinha
+`BRKGA`.
 
 ```bash
-./run_base_final.sh
+./run_base_final.sh /caminho/para/grafos /caminho/para/resultados
 ```
 
 As principais opções são `--tempo SEGUNDOS`, `--threads N`,
@@ -69,7 +77,7 @@ arquivo `.txt`.
 O script da base usa, por padrão, `--max-binarias 1000000`. Instâncias cuja
 estimativa ultrapassa esse limite não têm o modelo construído: o CSV recebe o
 estado `HEURISTIC_FALLBACK_MODEL_TOO_LARGE` e conserva como solução viável o
-resultado da mesma heurística inicial usada pelo GVNS. A variável de ambiente
+resultado da construção selecionada. A variável de ambiente
 `MAX_BINARIAS` permite alterar o limite, e o valor zero o desativa.
 
 O programa percorre `<dir_entrada>` recursivamente, resolve cada arquivo `.txt` e grava **um CSV por grafo** em `<dir_saida>`, espelhando a estrutura de subpastas da entrada:
@@ -121,7 +129,7 @@ Cada CSV tem o cabeçalho e uma linha:
 | `#sources` | número de fontes na solução do PLI |
 | `status` | status de terminação do solver (`OPTIMAL`, `TIME_LIMIT`, ...) |
 
-Exemplo (`output/paths/p15.csv`):
+Exemplo de saída anterior à adoção das quatro construções (`output/paths/p15.csv`):
 
 ```csv
 graph,vertices,edges,greedy_method,greedy_burning_number,pli_burning_number,objective_bound,gap,time_greedy,time_model,time_solver,time_total,#sources,status

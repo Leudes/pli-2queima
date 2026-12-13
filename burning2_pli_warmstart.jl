@@ -89,8 +89,7 @@ end
 #     fonte entre os não queimados.
 #   * O processo termina na primeira rodada t em que todos estão queimados.
 #
-# A escolha da fonte é a mesma da heurística inicial oficial do GVNS:
-# combina grau relativo e quantidade de gatilhos criados.
+# As quatro regras e seus desempates seguem o GVNS de fontes.
 
 "Um passo de propagação: retorna o novo estado de queima a partir de `burned`."
 function propagate_step(g::AbstractGraph, burned::AbstractVector{Bool})
@@ -109,23 +108,50 @@ function propagate_step(g::AbstractGraph, burned::AbstractVector{Bool})
     return new
 end
 
+function escolher_por_pontuacao(g::AbstractGraph, new, regra::Symbol)
+    burned_neighbors = zeros(Int, nv(g))
+    for v in vertices(g)
+        new[v] && continue
+        burned_neighbors[v] = count(u -> new[u], neighbors(g, v))
+    end
+
+    best = 0
+    best_score = (-1, -1, -1)
+    for v in vertices(g)
+        new[v] && continue
+
+        relative_degree = degree(g, v) - burned_neighbors[v]
+        if regra == :grau_relativo
+            score = (relative_degree, 0, 0)
+        else
+            triggers = count(
+                u -> !new[u] && burned_neighbors[u] == 1,
+                neighbors(g, v),
+            )
+            principal = regra in (:soma_grau_relativo_e_gatilho, :folhas_soma) ?
+                relative_degree + triggers : max(relative_degree, triggers)
+            score = (principal, triggers, relative_degree)
+        end
+
+        if score > best_score
+            best = v
+            best_score = score
+        end
+    end
+    return best
+end
+
 """
-    greedy_2burning(g)
+    greedy_2burning(g, regra)
 
-Guloso usado como solução inicial em todos os grafos. Em cada rodada, escolhe o vértice
-que maximiza o maior valor entre:
-
-  * grau relativo: quantidade de vizinhos que ainda não queimou;
-  * gatilhos: vizinhos que passariam de um para dois vizinhos queimados.
-
-Cada rodada percorre os vértices e arestas do grafo. A regra é a mesma
-empregada na solução inicial oficial do GVNS.
+Constrói a sequência em ordem de índice nos empates integrais de pontuação.
 """
-function greedy_2burning(g::AbstractGraph)
+function greedy_2burning(g::AbstractGraph, regra::Symbol)
     n = nv(g)
     burned = falses(n)
     states = [copy(burned)]
     sources = Tuple{Int,Int}[]
+    folhas = regra == :folhas_soma ? [v for v in vertices(g) if degree(g, v) == 1] : Int[]
     t = 0
 
     while true
@@ -137,28 +163,10 @@ function greedy_2burning(g::AbstractGraph)
             break
         end
 
-        burned_neighbors = zeros(Int, n)
-        for v in vertices(g)
-            new[v] && continue
-            burned_neighbors[v] = count(u -> new[u], neighbors(g, v))
-        end
-
-        best = 0
-        best_score = (-1, -1, -1)
-        for v in vertices(g)
-            new[v] && continue
-
-            relative_degree = degree(g, v) - burned_neighbors[v]
-            triggers = count(
-                u -> !new[u] && burned_neighbors[u] == 1,
-                neighbors(g, v),
-            )
-            score = (max(relative_degree, triggers), triggers, relative_degree)
-
-            if score > best_score
-                best = v
-                best_score = score
-            end
+        if t <= length(folhas)
+            best = folhas[t]
+        else
+            best = escolher_por_pontuacao(g, new, regra)
         end
 
         best != 0 || error("Não foi possível escolher uma nova fonte")
@@ -170,6 +178,24 @@ function greedy_2burning(g::AbstractGraph)
     end
 
     return t, sources, states
+end
+
+function selecionar_construcao(g::AbstractGraph)
+    # Empate completo preserva a primeira regra da lista.
+    regras = (:folhas_soma, :grau_relativo, :grau_relativo_e_gatilho, :soma_grau_relativo_e_gatilho)
+    melhor = nothing
+    melhor_chave = (typemax(Int), typemax(Int), typemax(Int))
+    for regra in regras
+        rodadas, fontes, estados = greedy_2burning(g, regra)
+        # Cada vértice contribui uma vez por estado anterior à rodada em que queima.
+        soma_dos_instantes = sum(estado -> length(estado) - count(estado), estados)
+        chave = (rodadas, soma_dos_instantes, length(fontes))
+        if chave < melhor_chave
+            melhor_chave = chave
+            melhor = (string(regra), rodadas, fontes, estados)
+        end
+    end
+    return melhor
 end
 
 
@@ -449,9 +475,8 @@ function resolve_instancia(name::AbstractString, g::AbstractGraph;
     T = n  # limitante superior simples
 
     # O guloso sempre roda: seu valor é gravado no CSV mesmo com as flags desligadas.
-    used_greedy = "grau_relativo_gatilho"
     start_greedy = time()
-    z_g, src_g, states_g = greedy_2burning(g)
+    used_greedy, z_g, src_g, states_g = selecionar_construcao(g)
     time_greedy = time() - start_greedy
     println("[", name, "] guloso ", used_greedy, ": z = ", z_g,
             " | tempo = ", round(time_greedy; digits = 3), " s")
